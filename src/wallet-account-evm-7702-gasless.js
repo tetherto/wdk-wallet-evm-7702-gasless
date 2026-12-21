@@ -16,7 +16,7 @@
 
 import { Contract, hexlify, keccak256, randomBytes, toUtf8Bytes } from 'ethers'
 
-import { DisposalError } from '@tetherto/wdk-wallet'
+import { DisposalError, ValueError } from '@tetherto/wdk-wallet'
 
 import { WalletAccountEvm } from '@tetherto/wdk-wallet-evm'
 
@@ -245,13 +245,14 @@ export default class WalletAccountEvm7702Gasless extends WalletAccountReadOnlyEv
    * broadcast before the account's nonce moves.
    *
    * If the transaction is not sponsored and `transactionMaxFee` is set, it also estimates the
-   * transaction's costs and checks them against that ceiling. The fee check and the signature
+   * transaction's costs and checks them against that ceiling: the one `config` sets, otherwise the account's. The fee check and the signature
    * always cover the same prepared user operation.
    *
    * @param {EvmTransaction | EvmTransaction[]} tx - The transaction, or an array of multiple transactions to send in batch.
    * @param {Partial<Evm7702GaslessPaymasterTokenConfig | Evm7702GaslessSponsorshipPolicyConfig>} [config] - If set, overrides the given configuration options.
    * @returns {Promise<UserOperationV8>} The signed user operation.
    * @throws {Error} If the transaction is not sponsored, and the transaction's cost surpasses the transaction max. fee option.
+   * @throws {ValueError} If the account configuration sets `transactionMaxFee` and `config` switches to another payment mode or paymaster token without setting its own.
    * @throws {AbstractionKitError} If, in token mode, the paymaster's final response raises the token cost above the fee the operation approves to the paymaster.
    * @throws {Error} If `nonceKey` is a bigint outside the uint192 range (0 to 2^192 - 1).
    * @throws {DisposalError} If the account has been disposed.
@@ -266,8 +267,8 @@ export default class WalletAccountEvm7702Gasless extends WalletAccountReadOnlyEv
     }
 
     const txs = [tx].flat()
-    const { isSponsored, transactionMaxFee } = mergedConfig
-    const needFee = !isSponsored && transactionMaxFee !== undefined
+    const transactionMaxFee = this._getMaxFee(config, 'transactionMaxFee')
+    const needFee = transactionMaxFee !== undefined
     const prepared = await this._prepareForSend(tx, txs, mergedConfig, { needFee })
 
     if (needFee && prepared.fee > transactionMaxFee) {
@@ -390,7 +391,7 @@ export default class WalletAccountEvm7702Gasless extends WalletAccountReadOnlyEv
    * Sends a transaction.
    *
    * If the transaction is not sponsored, it also estimates the transaction's costs and checks them
-   * against the transaction max. fee option. The fee check and the signature always cover the same
+   * against the transaction max. fee option (the one `config` sets, otherwise the account's). The fee check and the signature always cover the same
    * prepared user operation.
    *
    * An already-signed user operation (as returned by `signTransaction`) may also be passed; in that
@@ -404,6 +405,7 @@ export default class WalletAccountEvm7702Gasless extends WalletAccountReadOnlyEv
    * @param {Partial<Evm7702GaslessPaymasterTokenConfig | Evm7702GaslessSponsorshipPolicyConfig>} [config] - If set, overrides the given configuration options.
    * @returns {Promise<TransactionResult>} The transaction's result.
    * @throws {Error} If the transaction is not sponsored, and the transaction's cost surpasses the transaction max. fee option.
+   * @throws {ValueError} If the account configuration sets `transactionMaxFee` and `config` switches to another payment mode or paymaster token without setting its own.
    * @throws {AbstractionKitError} If, in token mode, the paymaster's final response raises the token cost above the fee the operation approves to the paymaster.
    * @throws {Error} If `nonceKey` is a bigint outside the uint192 range (0 to 2^192 - 1).
    * @throws {DisposalError} If the account has been disposed.
@@ -421,20 +423,20 @@ export default class WalletAccountEvm7702Gasless extends WalletAccountReadOnlyEv
     // signed UserOp or before `_getAuthorization` signs a 7702 authorization.
     await this._getChainId()
 
-    const { isSponsored, transactionMaxFee } = mergedConfig
-
     if (WalletAccountEvm7702Gasless._isSignedUserOperation(tx)) {
-      const fee = isSponsored ? 0n : WalletAccountEvm7702Gasless._getSignedUserOperationFee(tx)
+      const fee = mergedConfig.isSponsored ? 0n : WalletAccountEvm7702Gasless._getSignedUserOperationFee(tx)
 
       const hash = await this._broadcastSignedUserOperation(tx)
 
       return { hash, fee }
     }
 
+    const transactionMaxFee = this._getMaxFee(config, 'transactionMaxFee')
+
     const txs = [tx].flat()
     const prepared = await this._prepareForSend(tx, txs, mergedConfig)
 
-    if (!isSponsored && transactionMaxFee !== undefined && prepared.fee > transactionMaxFee) {
+    if (transactionMaxFee !== undefined && prepared.fee > transactionMaxFee) {
       throw new Error('Exceeded maximum fee cost for transaction operation.')
     }
 
@@ -449,6 +451,7 @@ export default class WalletAccountEvm7702Gasless extends WalletAccountReadOnlyEv
    * @param {Partial<Evm7702GaslessPaymasterTokenConfig | Evm7702GaslessSponsorshipPolicyConfig>} [config] - If set, overrides the given configuration options.
    * @returns {Promise<TransferResult>} The transfer's result.
    * @throws {Error} If the estimated fee exceeds the configured `transferMaxFee`.
+   * @throws {ValueError} If the account configuration sets `transferMaxFee` and `config` switches to another payment mode or paymaster token without setting its own.
    * @throws {AbstractionKitError} If, in token mode, the paymaster's final response raises the token cost above the fee the operation approves to the paymaster.
    * @throws {Error} If `nonceKey` is a bigint outside the uint192 range (0 to 2^192 - 1).
    * @throws {DisposalError} If the account has been disposed.
@@ -462,13 +465,13 @@ export default class WalletAccountEvm7702Gasless extends WalletAccountReadOnlyEv
       this._validateConfig(mergedConfig)
     }
 
-    const { isSponsored, transferMaxFee } = mergedConfig
+    const transferMaxFee = this._getMaxFee(config, 'transferMaxFee')
 
     const tx = await WalletAccountEvm._getTransferTransaction(options)
     const txs = [tx]
     const prepared = await this._prepareForSend(tx, txs, mergedConfig)
 
-    if (!isSponsored && transferMaxFee !== undefined && prepared.fee > transferMaxFee) {
+    if (transferMaxFee !== undefined && prepared.fee > transferMaxFee) {
       throw new Error('Exceeded maximum fee cost for transfer operation.')
     }
 
@@ -510,6 +513,49 @@ export default class WalletAccountEvm7702Gasless extends WalletAccountReadOnlyEv
     if (this.disposed) {
       throw new DisposalError('The account has been disposed.')
     }
+  }
+
+  /**
+   * Returns the fee cap that applies to a call: the one the call's options set, otherwise the account's.
+   * A cap set to `undefined` counts as not set, so it never removes the account's cap. A call that pays in
+   * another payment mode or paymaster token than the account must set its own cap, since the account's is in
+   * another unit.
+   *
+   * @private
+   * @param {Partial<Evm7702GaslessPaymasterTokenConfig | Evm7702GaslessSponsorshipPolicyConfig>} [config] - The call's configuration overrides.
+   * @param {'transactionMaxFee' | 'transferMaxFee'} maxFeeOption - The fee cap option.
+   * @returns {number | bigint | undefined} The fee cap, or `undefined` if the call is sponsored or no cap is set.
+   * @throws {ValueError} If the account sets the cap and the call pays in another unit without setting its own.
+   */
+  _getMaxFee (config = {}, maxFeeOption) {
+    const mergedConfig = { ...this._config, ...config }
+
+    const feeUnit = WalletAccountEvm7702Gasless._getFeeUnit
+
+    if (feeUnit(mergedConfig) === 'sponsored') {
+      return undefined
+    }
+
+    if (feeUnit(mergedConfig) === feeUnit(this._config)) {
+      return config[maxFeeOption] ?? this._config[maxFeeOption]
+    }
+
+    if (config[maxFeeOption] === undefined && this._config[maxFeeOption] !== undefined) {
+      throw new ValueError(`The call options change the payment mode or paymaster token, so they must also set '${maxFeeOption}' in the new unit.`)
+    }
+
+    return config[maxFeeOption]
+  }
+
+  /**
+   * Returns the unit a configuration pays fees in: `'sponsored'` or the paymaster token.
+   *
+   * @private
+   * @param {Partial<Evm7702GaslessPaymasterTokenConfig | Evm7702GaslessSponsorshipPolicyConfig>} config - The configuration.
+   * @returns {string} The fee unit.
+   */
+  static _getFeeUnit (config) {
+    return config.isSponsored ? 'sponsored' : `token:${config.paymasterToken.address.toLowerCase()}`
   }
 
   /** @private */

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globa
 import * as bip39 from 'bip39'
 import { Contract, keccak256, toUtf8Bytes } from 'ethers'
 
-import { DisposalError } from '@tetherto/wdk-wallet'
+import { DisposalError, ValueError } from '@tetherto/wdk-wallet'
 
 import { ConfigurationError } from '../src/errors.js'
 
@@ -116,6 +116,8 @@ const SPONSORED_CONFIG = {
   bundlerUrl: 'https://dummy-bundler.url/',
   isSponsored: true
 }
+
+const OTHER_PAYMASTER_TOKEN_ADDRESS = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48'
 
 const PAYMASTER_TOKEN_CONFIG = {
   ...SPONSORED_CONFIG,
@@ -591,6 +593,36 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
         expect(createPaymasterUserOperationMock).toHaveBeenCalledTimes(1)
       })
 
+      test('should keep the account transaction max fee when the call sets it to undefined', async () => {
+        createPaymasterUserOperationMock.mockResolvedValue({
+          userOperation: { ...DUMMY_SPONSORED_OP },
+          tokenQuote: { tokenCost: 500_000n }
+        })
+
+        const pmAccount = new WalletAccountEvm7702Gasless(SEED_PHRASE, "0'/0/0", {
+          ...PAYMASTER_TOKEN_CONFIG,
+          transactionMaxFee: 0n
+        })
+
+        await expect(pmAccount.signTransaction({ to: ACCOUNT.address, value: 1, data: '0x' }, { transactionMaxFee: undefined }))
+          .rejects.toThrow('Exceeded maximum fee cost for transaction operation.')
+
+        expect(sendUserOperationMock).not.toHaveBeenCalled()
+      })
+
+      test('should throw if the call switches the paymaster token without its own transaction max fee', async () => {
+        const pmAccount = new WalletAccountEvm7702Gasless(SEED_PHRASE, "0'/0/0", {
+          ...PAYMASTER_TOKEN_CONFIG,
+          transactionMaxFee: 600_000n
+        })
+
+        await expect(pmAccount.signTransaction({ to: ACCOUNT.address, value: 1, data: '0x' }, { paymasterToken: { address: OTHER_PAYMASTER_TOKEN_ADDRESS } }))
+          .rejects.toThrow(new ValueError("The call options change the payment mode or paymaster token, so they must also set 'transactionMaxFee' in the new unit."))
+
+        expect(createPaymasterUserOperationMock).not.toHaveBeenCalled()
+        expect(sendUserOperationMock).not.toHaveBeenCalled()
+      })
+
       test('should approve the paymaster the fee with its 20% tolerance when no max fee is configured', async () => {
         createPaymasterUserOperationMock.mockResolvedValue({
           userOperation: { ...DUMMY_SPONSORED_OP },
@@ -1038,6 +1070,36 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
         expect(sendUserOperationMock).not.toHaveBeenCalled()
       })
 
+      test('should keep the account transaction max fee when the call sets it to undefined', async () => {
+        createPaymasterUserOperationMock.mockResolvedValue({
+          userOperation: { ...DUMMY_SPONSORED_OP },
+          tokenQuote: { tokenCost: 500_000n }
+        })
+
+        const pmAccount = new WalletAccountEvm7702Gasless(SEED_PHRASE, "0'/0/0", {
+          ...PAYMASTER_TOKEN_CONFIG,
+          transactionMaxFee: 0n
+        })
+
+        await expect(pmAccount.sendTransaction({ to: ACCOUNT.address, value: 1, data: '0x' }, { transactionMaxFee: undefined }))
+          .rejects.toThrow('Exceeded maximum fee cost for transaction operation.')
+
+        expect(sendUserOperationMock).not.toHaveBeenCalled()
+      })
+
+      test('should throw if the call switches the paymaster token without its own transaction max fee', async () => {
+        const pmAccount = new WalletAccountEvm7702Gasless(SEED_PHRASE, "0'/0/0", {
+          ...PAYMASTER_TOKEN_CONFIG,
+          transactionMaxFee: 600_000n
+        })
+
+        await expect(pmAccount.sendTransaction({ to: ACCOUNT.address, value: 1, data: '0x' }, { paymasterToken: { address: OTHER_PAYMASTER_TOKEN_ADDRESS } }))
+          .rejects.toThrow(new ValueError("The call options change the payment mode or paymaster token, so they must also set 'transactionMaxFee' in the new unit."))
+
+        expect(createPaymasterUserOperationMock).not.toHaveBeenCalled()
+        expect(sendUserOperationMock).not.toHaveBeenCalled()
+      })
+
       test('should throw if the fee with its 20% tolerance exceeds the transaction max fee configuration', async () => {
         createPaymasterUserOperationMock.mockResolvedValue({
           userOperation: { ...DUMMY_SPONSORED_OP },
@@ -1204,6 +1266,36 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
         expect(hash).toBe(DUMMY_USER_OP_HASH)
         expect(fee).toBe(600_000n)
         expect(createPaymasterUserOperationMock).toHaveBeenCalledTimes(1)
+      })
+
+      test('should keep the account transfer max fee when the call sets it to undefined', async () => {
+        createPaymasterUserOperationMock.mockResolvedValue({
+          userOperation: { ...DUMMY_SPONSORED_OP },
+          tokenQuote: { tokenCost: 500_000n }
+        })
+
+        const pmAccount = new WalletAccountEvm7702Gasless(SEED_PHRASE, "0'/0/0", {
+          ...PAYMASTER_TOKEN_CONFIG,
+          transferMaxFee: 0n
+        })
+
+        await expect(pmAccount.transfer({ token: USDT_MAINNET_ADDRESS, recipient: '0xa460AEbce0d3A4BecAd8ccf9D6D4861296c503Bd', amount: 100n }, { transferMaxFee: undefined }))
+          .rejects.toThrow('Exceeded maximum fee cost for transfer operation.')
+
+        expect(sendUserOperationMock).not.toHaveBeenCalled()
+      })
+
+      test('should throw if the call switches the paymaster token without its own transfer max fee', async () => {
+        const pmAccount = new WalletAccountEvm7702Gasless(SEED_PHRASE, "0'/0/0", {
+          ...PAYMASTER_TOKEN_CONFIG,
+          transferMaxFee: 600_000n
+        })
+
+        await expect(pmAccount.transfer({ token: USDT_MAINNET_ADDRESS, recipient: '0xa460AEbce0d3A4BecAd8ccf9D6D4861296c503Bd', amount: 100n }, { paymasterToken: { address: OTHER_PAYMASTER_TOKEN_ADDRESS } }))
+          .rejects.toThrow(new ValueError("The call options change the payment mode or paymaster token, so they must also set 'transferMaxFee' in the new unit."))
+
+        expect(createPaymasterUserOperationMock).not.toHaveBeenCalled()
+        expect(sendUserOperationMock).not.toHaveBeenCalled()
       })
 
       test('should throw if transfer fee exceeds the transfer max fee configuration by one unit', async () => {
