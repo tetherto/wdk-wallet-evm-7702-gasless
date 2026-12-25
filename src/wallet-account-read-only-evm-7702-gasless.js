@@ -14,7 +14,7 @@
 
 'use strict'
 
-import { isError, isHexString, BrowserProvider, JsonRpcProvider } from 'ethers'
+import { Interface, isError, isHexString, BrowserProvider, JsonRpcProvider } from 'ethers'
 
 import { WalletAccountReadOnly, NoSuchElementError, ValueError } from '@tetherto/wdk-wallet'
 
@@ -127,6 +127,10 @@ import { ConfigurationError } from './errors.js'
  *  (Evm7702GaslessSponsorshipPolicyConfig |
  *   Evm7702GaslessPaymasterTokenConfig)} Evm7702GaslessWalletConfig
  */
+
+const USER_OPERATION_EVENT_ABI = new Interface([
+  'event UserOperationEvent(bytes32 indexed userOpHash, address indexed sender, address indexed paymaster, uint256 nonce, bool success, uint256 actualGasCost, uint256 actualGasUsed)'
+])
 
 const GAS_FEE_MULTIPLIER = 150n
 const GAS_FEE_DIVISOR = 100n
@@ -334,7 +338,7 @@ export default class WalletAccountReadOnlyEvm7702Gasless extends WalletAccountRe
   }
 
   /**
-   * Returns a normalized, finality-based receipt for a user operation. Finality and confirmations come from the bundling transaction; `success` and `fee` come from the user operation.
+   * Returns a normalized, finality-based receipt for a user operation. Finality and confirmations come from the bundling transaction; `success` and `fee` come from the user operation: from its receipt, else from its `UserOperationEvent` in the bundling transaction. They are left unset if neither is available.
    *
    * @param {string} hash - The user operation hash.
    * @returns {Promise<TransactionReceipt & Evm7702GaslessTransactionDetails>} The normalized receipt.
@@ -370,13 +374,36 @@ export default class WalletAccountReadOnlyEvm7702Gasless extends WalletAccountRe
 
     const info = await evmReadOnlyAccount.getTransaction(userOpByHash.transactionHash)
 
+    // The bundling transaction's success and fee describe the whole bundle, not this user operation.
+    const { success, fee, ...transaction } = info
+
+    const outcome = userOpReceipt
+      ? { success: userOpReceipt.success, fee: userOpReceipt.actualGasCost }
+      : await this._findUserOperationOutcome(hash, info.receipt)
+
     return {
-      ...info,
+      ...transaction,
+      ...outcome,
       hash,
-      success: userOpReceipt ? userOpReceipt.success : info.success,
-      fee: userOpReceipt ? userOpReceipt.actualGasCost : info.fee,
       userOperationReceipt: userOpReceipt
     }
+  }
+
+  /** @private */
+  async _findUserOperationOutcome (hash, receipt) {
+    const entryPointAddress = await this._getEntryPointAddress()
+    const { topicHash } = USER_OPERATION_EVENT_ABI.getEvent('UserOperationEvent')
+
+    const log = receipt?.logs?.find(({ address, topics }) =>
+      address.toLowerCase() === entryPointAddress.toLowerCase() &&
+      topics[0] === topicHash &&
+      topics[1].toLowerCase() === hash.toLowerCase())
+
+    if (!log) return {}
+
+    const { success, actualGasCost } = USER_OPERATION_EVENT_ABI.parseLog(log).args
+
+    return { success, fee: actualGasCost }
   }
 
   /**
