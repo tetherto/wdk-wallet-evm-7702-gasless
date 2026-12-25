@@ -65,6 +65,7 @@ const DUMMY_SPONSORED_OP = {
   paymasterPostOpGasLimit: 10_000n,
   maxFeePerGas: 10_000_000_000n,
   maxPriorityFeePerGas: 1_000_000_000n,
+  paymaster: '0x888888888888Ec68A58AB8094Cc1AD20Ba3D2402',
   signature: '0x'
 }
 
@@ -572,6 +573,18 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
 
         await expect(pmAccount.quoteSendTransaction({ to: SPENDER, value: 1, data: '0x' }))
           .rejects.toThrow(/paymasterAddress mismatch.*0x1111111111111111111111111111111111111111/)
+      })
+
+      test('should throw in paymaster token mode when the paymaster RPC returns no paymaster', async () => {
+        createPaymasterUserOperationMock.mockResolvedValue({
+          userOperation: { ...DUMMY_SPONSORED_OP, paymaster: undefined },
+          tokenQuote: { tokenCost: 500_000n }
+        })
+
+        const pmAccount = new WalletAccountReadOnlyEvm7702Gasless(ADDRESS, PAYMASTER_TOKEN_CONFIG)
+
+        await expect(pmAccount.quoteSendTransaction({ to: SPENDER, value: 1, data: '0x' }))
+          .rejects.toThrow(new ConfigurationError('The paymaster RPC returned no paymaster for the user operation.'))
       })
 
       test('should fetch gas prices via pimlico_getUserOperationGasPrice when the bundler URL is Pimlico', async () => {

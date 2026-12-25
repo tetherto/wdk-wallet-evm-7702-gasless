@@ -684,7 +684,7 @@ export default class WalletAccountReadOnlyEvm7702Gasless extends WalletAccountRe
    * @param {BuildSponsoredUserOperationOverrides} [overrides] - Optional overrides for the build step (currently only the pre-signed 7702 authorization).
    * @returns {Promise<SponsoredUserOperation>} The paymaster-populated user operation plus the token-quote data (when applicable).
    * @throws {Error} If the token paymaster reports AA50 (account does not hold the paymaster token).
-   * @throws {ConfigurationError} If the configured `paymasterAddress` does not match the address returned by the paymaster RPC.
+   * @throws {ConfigurationError} If the paymaster RPC returns no paymaster, or the configured `paymasterAddress` does not match the address returned by the paymaster RPC.
    * @throws {AbstractionKitError} If, in token mode, the paymaster's final response raises the token cost above the fee the operation approves to the paymaster.
    */
   async _buildSponsoredUserOperation (txs, config, overrides = {}) {
@@ -738,7 +738,11 @@ export default class WalletAccountReadOnlyEvm7702Gasless extends WalletAccountRe
       throw error
     }
 
-    if (!config.isSponsored && sponsoredOp.paymaster &&
+    if (!sponsoredOp.paymaster) {
+      throw new ConfigurationError('The paymaster RPC returned no paymaster for the user operation.')
+    }
+
+    if (!config.isSponsored &&
         sponsoredOp.paymaster.toLowerCase() !== config.paymasterAddress.toLowerCase()) {
       throw new ConfigurationError(
         `paymasterAddress mismatch: configured ${config.paymasterAddress} but RPC ${paymasterUrl} returned ${sponsoredOp.paymaster}.`
