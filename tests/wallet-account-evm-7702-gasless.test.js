@@ -97,6 +97,7 @@ const DUMMY_SPONSORED_OP = {
   paymasterPostOpGasLimit: 10_000n,
   maxFeePerGas: 10_000_000_000n,
   maxPriorityFeePerGas: 1_000_000_000n,
+  paymaster: '0x888888888888Ec68A58AB8094Cc1AD20Ba3D2402',
   signature: '0x'
 }
 
@@ -174,8 +175,8 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
         delegationAddress: V09_DELEGATION_ADDRESS
       }
 
-      const EXPECTED_V08_USER_OP_SIGNATURE = '0xe9739f744de8042aad75f8f9c66d4ebf90458eafa1d0dafb3013404029da548c68cc295755e8ebaf690db3b1655b580b5c3e8bcf3680273386914ccb2ba8736f1c'
-      const EXPECTED_V09_USER_OP_SIGNATURE = '0x8d1f183238422592c73e80c0359565a3e896c65a3a83daa7f7425ac0ebb3b75e51a66e5e1b326df160f4688a61d69ebd15e92905783a1ce8bcb29636008a42a11b'
+      const EXPECTED_V08_USER_OP_SIGNATURE = '0x0a0e80ba705b1cae8f6414c3b912e4709e5bcb6cfbf3decb68c775fc82f7068903c0f397aca98fbd946d95c34ff92f858c5263eb6f5796089898e6a9e23c100e1c'
+      const EXPECTED_V09_USER_OP_SIGNATURE = '0x091189c6565eeb09ec89554a41c7912e8d68e0ec8a730636289218dcfda2ba7e723a24794fa5a99a3ccbbd6f95bce972f21fbcff98b68d04f9128733d1fd44241c'
 
       let v09Account
 
@@ -565,7 +566,7 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
     })
   
     describe('signTransaction', () => {
-      const EXPECTED_USER_OP_SIGNATURE = '0xe9739f744de8042aad75f8f9c66d4ebf90458eafa1d0dafb3013404029da548c68cc295755e8ebaf690db3b1655b580b5c3e8bcf3680273386914ccb2ba8736f1c'
+      const EXPECTED_USER_OP_SIGNATURE = '0x0a0e80ba705b1cae8f6414c3b912e4709e5bcb6cfbf3decb68c775fc82f7068903c0f397aca98fbd946d95c34ff92f858c5263eb6f5796089898e6a9e23c100e1c'
 
       test('should return a signed user operation without broadcasting', async () => {
         const TRANSACTION = { to: ACCOUNT.address, value: 1, data: '0x' }
@@ -1003,8 +1004,19 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
     })
   
     describe('sendTransaction', () => {
-      const EXPECTED_USER_OP_SIGNATURE = '0xe9739f744de8042aad75f8f9c66d4ebf90458eafa1d0dafb3013404029da548c68cc295755e8ebaf690db3b1655b580b5c3e8bcf3680273386914ccb2ba8736f1c'
+      const EXPECTED_USER_OP_SIGNATURE = '0x0a0e80ba705b1cae8f6414c3b912e4709e5bcb6cfbf3decb68c775fc82f7068903c0f397aca98fbd946d95c34ff92f858c5263eb6f5796089898e6a9e23c100e1c'
   
+      test('should not sign or send a sponsored transaction when the paymaster RPC returns no paymaster', async () => {
+        createPaymasterUserOperationMock.mockResolvedValue({
+          userOperation: { ...DUMMY_SPONSORED_OP, paymaster: undefined }
+        })
+
+        await expect(account.sendTransaction({ to: ACCOUNT.address, value: 1, data: '0x' }))
+          .rejects.toThrow('The paymaster RPC returned no paymaster for the user operation.')
+
+        expect(sendUserOperationMock).not.toHaveBeenCalled()
+      })
+
       test('should successfully send a sponsored transaction', async () => {
         const TRANSACTION = { to: ACCOUNT.address, value: 1, data: '0x' }
   
