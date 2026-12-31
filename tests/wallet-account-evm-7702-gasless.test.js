@@ -101,6 +101,18 @@ const DUMMY_SPONSORED_OP = {
   signature: '0x'
 }
 
+// The authorization abstractionkit puts on the user operation when it is given an unsigned one.
+const PLACEHOLDER_AUTH = {
+  chainId: '0x01',
+  address: '0xe6Cae83BdE06E4c305530e199D7217f42808555B',
+  nonce: '0x00',
+  yParity: '0x0',
+  r: '0x4277ba564d2c138823415df0ec8e8f97f30825056d54ec5128a8b29ec2dd81b2',
+  s: '0x1075a1bec7f59848cca899ece93075199cd2aabceb0654b9ae00b881a30044cd'
+}
+
+const DUMMY_UNDELEGATED_OP = { ...DUMMY_SPONSORED_OP, eip7702Auth: PLACEHOLDER_AUTH }
+
 const EIP1193_PROVIDER = {
   request: jest.fn(async ({ method }) => {
     if (method === 'eth_chainId') return '0x1'
@@ -674,18 +686,18 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
         )
       })
 
-      test('should include EIP-7702 authorization when estimating a capped fee for an undeployed EOA', async () => {
+      test('should estimate a capped fee for an undeployed EOA with an unsigned EIP-7702 authorization and return the signed one', async () => {
         createPaymasterUserOperationMock.mockResolvedValue({
-          userOperation: { ...DUMMY_SPONSORED_OP },
+          userOperation: { ...DUMMY_UNDELEGATED_OP },
           tokenQuote: { tokenCost: 500_000n }
         })
 
         const ownerAccount = new actualWalletEvm.WalletAccountEvm(SEED_PHRASE, "0'/0/0", { provider: EIP1193_PROVIDER })
         const wdkAuth = await ownerAccount.signAuthorization({ address: SPONSORED_CONFIG.delegationAddress })
         const expectedAuth = {
-          chainId: BigInt(wdkAuth.chainId),
+          chainId: '0x01',
           address: wdkAuth.address,
-          nonce: BigInt(wdkAuth.nonce),
+          nonce: '0x00',
           yParity: Number(wdkAuth.signature.yParity) === 0 ? '0x0' : '0x1',
           r: wdkAuth.signature.r,
           s: wdkAuth.signature.s
@@ -699,9 +711,12 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
 
         const signedOp = await pmAccount.signTransaction({ to: ACCOUNT.address, value: 1, data: '0x' })
 
-        expect(signedOp).toEqual({ ...DUMMY_SPONSORED_OP, signature: EXPECTED_USER_OP_SIGNATURE })
+        expect(signedOp).toEqual({ ...DUMMY_SPONSORED_OP, eip7702Auth: expectedAuth, signature: EXPECTED_USER_OP_SIGNATURE })
         expect(createUserOperationMock).toHaveBeenCalledTimes(1)
-        expect(createUserOperationMock.mock.calls[0][3].eip7702Auth).toEqual(expectedAuth)
+        expect(createUserOperationMock.mock.calls[0][3].eip7702Auth).toEqual({
+          chainId: 1n,
+          address: SPONSORED_CONFIG.delegationAddress
+        })
         expect(createPaymasterUserOperationMock).toHaveBeenCalledTimes(1)
       })
 
@@ -1045,12 +1060,17 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
       })
 
       test('should still send with a real signed authorization after quoting an undeployed EOA', async () => {
+        createPaymasterUserOperationMock.mockResolvedValue({
+          userOperation: { ...DUMMY_UNDELEGATED_OP },
+          tokenQuote: { tokenCost: DUMMY_TOKEN_COST }
+        })
+
         const expectedOwner = createOwner()
         const wdkAuth = await expectedOwner.signAuthorization({ address: PAYMASTER_TOKEN_CONFIG.delegationAddress })
         const expectedAuth = {
-          chainId: BigInt(wdkAuth.chainId),
+          chainId: '0x01',
           address: wdkAuth.address,
-          nonce: BigInt(wdkAuth.nonce),
+          nonce: '0x00',
           yParity: Number(wdkAuth.signature.yParity) === 0 ? '0x0' : '0x1',
           r: wdkAuth.signature.r,
           s: wdkAuth.signature.s
@@ -1072,7 +1092,7 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
           nonce: 0
         })
         expect(createUserOperationMock).toHaveBeenCalledTimes(2)
-        expect(createUserOperationMock.mock.calls[1][3].eip7702Auth).toEqual(expectedAuth)
+        expect(sendUserOperationMock.mock.calls[0][0].eip7702Auth).toEqual(expectedAuth)
 
         pmAccount.dispose()
       })
@@ -1087,15 +1107,19 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
           })
         })
         sendJsonRpcRequestMock.mockImplementation(actualAk.sendJsonRpcRequest)
+        createPaymasterUserOperationMock.mockResolvedValue({
+          userOperation: { ...DUMMY_UNDELEGATED_OP },
+          tokenQuote: { tokenCost: DUMMY_TOKEN_COST }
+        })
         const provider = providerOn('0xa', '0x5')
         const owner = new actualWalletEvm.WalletAccountEvm(SEED_PHRASE, "0'/0/0", { provider: providerOn('0x1', '0x2'), chainId: 1 })
         const pmAccount = new WalletAccountEvm7702Gasless(owner, { ...PAYMASTER_TOKEN_CONFIG, provider })
 
         await pmAccount.sendTransaction(TX)
 
-        const { eip7702Auth } = createUserOperationMock.mock.calls.at(-1)[3]
-        expect(eip7702Auth.chainId).toBe(10n)
-        expect(eip7702Auth.nonce).toBe(5n)
+        const { eip7702Auth } = sendUserOperationMock.mock.calls.at(-1)[0]
+        expect(eip7702Auth.chainId).toBe('0x0a')
+        expect(eip7702Auth.nonce).toBe('0x05')
         expect(provider.request.mock.calls.map(([request]) => request))
           .toContainEqual({ method: 'eth_getTransactionCount', params: [ACCOUNT.address, 'pending'] })
 
@@ -1110,6 +1134,10 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
 
       test('should not sign an authorization when the provider reports chain id 0', async () => {
         sendJsonRpcRequestMock.mockImplementation(actualAk.sendJsonRpcRequest)
+        createPaymasterUserOperationMock.mockResolvedValue({
+          userOperation: { ...DUMMY_UNDELEGATED_OP },
+          tokenQuote: { tokenCost: DUMMY_TOKEN_COST }
+        })
         const provider = {
           request: async ({ method }) => method === 'eth_getCode' ? '0x' : '0x0'
         }
@@ -1591,6 +1619,43 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
       })
     })
   
+    describe('when the fee of an undeployed EOA exceeds the max fee configuration', () => {
+      const TX = { to: ACCOUNT.address, value: 1, data: '0x' }
+      const TRANSFER = { token: USDT_MAINNET_ADDRESS, recipient: ACCOUNT.address, amount: 100n }
+
+      test.each([
+        ['signTransaction', (acct) => acct.signTransaction(TX), 'Exceeded maximum fee cost for transaction operation.'],
+        ['sendTransaction', (acct) => acct.sendTransaction(TX), 'Exceeded maximum fee cost for transaction operation.'],
+        ['transfer', (acct) => acct.transfer(TRANSFER), 'Exceeded maximum fee cost for transfer operation.']
+      ])('%s should throw without signing anything', async (_name, call, message) => {
+        createPaymasterUserOperationMock.mockResolvedValue({
+          userOperation: { ...DUMMY_UNDELEGATED_OP },
+          tokenQuote: { tokenCost: 500_000n }
+        })
+
+        const owner = new actualWalletEvm.WalletAccountEvm(SEED_PHRASE, "0'/0/0", { provider: EIP1193_PROVIDER })
+        const signAuthorization = jest.spyOn(owner, 'signAuthorization')
+        const signTypedData = jest.spyOn(owner, 'signTypedData')
+        const pmAccount = new WalletAccountEvm7702Gasless(owner, {
+          ...PAYMASTER_TOKEN_CONFIG,
+          transactionMaxFee: 599_999n,
+          transferMaxFee: 599_999n
+        })
+
+        await expect(call(pmAccount)).rejects.toThrow(message)
+
+        expect(createUserOperationMock.mock.calls[0][3].eip7702Auth).toEqual({
+          chainId: 1n,
+          address: PAYMASTER_TOKEN_CONFIG.delegationAddress
+        })
+        expect(signAuthorization).not.toHaveBeenCalled()
+        expect(signTypedData).not.toHaveBeenCalled()
+        expect(sendUserOperationMock).not.toHaveBeenCalled()
+
+        pmAccount.dispose()
+      })
+    })
+
     describe('per-call delegationAddress', () => {
       const OTHER_DELEGATION_ADDRESS = '0x1111111111111111111111111111111111111111'
       const TX = { to: ACCOUNT.address, value: 1, data: '0x' }
@@ -1624,6 +1689,8 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
       })
 
       test('should sign the authorization for the account\'s delegationAddress', async () => {
+        createPaymasterUserOperationMock.mockResolvedValue({ userOperation: { ...DUMMY_UNDELEGATED_OP } })
+
         const owner = new actualWalletEvm.WalletAccountEvm(SEED_PHRASE, "0'/0/0", { provider: EIP1193_PROVIDER })
         const signAuthorization = jest.spyOn(owner, 'signAuthorization')
         const sponsoredAccount = new WalletAccountEvm7702Gasless(owner, SPONSORED_CONFIG)

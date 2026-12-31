@@ -269,8 +269,8 @@ export default class WalletAccountReadOnlyEvm7702Gasless extends WalletAccountRe
     protected _getBundler(): Bundler;
     /**
      * Builds a paymaster-sponsored user operation for quoting or sending.
-     * Does NOT sign. The caller adds the signature (and, for writes, the
-     * pre-signed EIP-7702 authorization in `overrides.eip7702Auth`).
+     * Does NOT sign. The caller adds the signature and, for writes, replaces an
+     * unsigned EIP-7702 authorization with the signed one.
      *
      * Keeps AK's gas estimation enabled on `createUserOperation` so that the
      * +55000 verificationGasLimit padding AK applies to its estimate is
@@ -280,7 +280,7 @@ export default class WalletAccountReadOnlyEvm7702Gasless extends WalletAccountRe
      * @protected
      * @param {EvmTransaction[]} txs - The transactions to batch into the user operation.
      * @param {Omit<Evm7702GaslessWalletConfig, 'transferMaxFee' | 'transactionMaxFee'>} config - The merged wallet configuration (base config merged with any per-call overrides).
-     * @param {BuildSponsoredUserOperationOverrides} [overrides] - Optional overrides for the build step (currently only the pre-signed 7702 authorization).
+     * @param {BuildSponsoredUserOperationOverrides} [overrides] - Optional overrides for the build step (the 7702 authorization and the nonce).
      * @returns {Promise<SponsoredUserOperation>} The paymaster-populated user operation plus the token-quote data (when applicable).
      * @throws {Error} If the token paymaster reports AA50 (account does not hold the paymaster token).
      * @throws {ConfigurationError} If the paymaster RPC returns no paymaster.
@@ -403,7 +403,7 @@ export type Eip7702AuthorizationOverride = {
 };
 export type BuildSponsoredUserOperationOverrides = {
     /**
-     * - EIP-7702 authorization tuple to include in the user operation. Pre-signed, or unsigned (no `nonce`, `yParity`, `r` or `s`) when the operation is only used to estimate gas, in which case abstractionkit fills in placeholders.
+     * - EIP-7702 authorization tuple to include in the user operation. Pre-signed, or unsigned (no `nonce`, `yParity`, `r` or `s`) when the operation is only used to estimate gas or its fee is not checked yet, in which case abstractionkit fills in placeholders.
      */
     eip7702Auth?: Eip7702AuthorizationOverride;
     /**
