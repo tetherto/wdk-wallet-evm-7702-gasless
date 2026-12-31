@@ -97,6 +97,7 @@ const DUMMY_SPONSORED_OP = {
   paymasterPostOpGasLimit: 10_000n,
   maxFeePerGas: 10_000_000_000n,
   maxPriorityFeePerGas: 1_000_000_000n,
+  paymaster: '0x888888888888Ec68A58AB8094Cc1AD20Ba3D2402',
   signature: '0x'
 }
 
@@ -174,8 +175,8 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
         delegationAddress: V09_DELEGATION_ADDRESS
       }
 
-      const EXPECTED_V08_USER_OP_SIGNATURE = '0xe9739f744de8042aad75f8f9c66d4ebf90458eafa1d0dafb3013404029da548c68cc295755e8ebaf690db3b1655b580b5c3e8bcf3680273386914ccb2ba8736f1c'
-      const EXPECTED_V09_USER_OP_SIGNATURE = '0x8d1f183238422592c73e80c0359565a3e896c65a3a83daa7f7425ac0ebb3b75e51a66e5e1b326df160f4688a61d69ebd15e92905783a1ce8bcb29636008a42a11b'
+      const EXPECTED_V08_USER_OP_SIGNATURE = '0x0a0e80ba705b1cae8f6414c3b912e4709e5bcb6cfbf3decb68c775fc82f7068903c0f397aca98fbd946d95c34ff92f858c5263eb6f5796089898e6a9e23c100e1c'
+      const EXPECTED_V09_USER_OP_SIGNATURE = '0x091189c6565eeb09ec89554a41c7912e8d68e0ec8a730636289218dcfda2ba7e723a24794fa5a99a3ccbbd6f95bce972f21fbcff98b68d04f9128733d1fd44241c'
 
       let v09Account
 
@@ -596,7 +597,7 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
     })
   
     describe('signTransaction', () => {
-      const EXPECTED_USER_OP_SIGNATURE = '0xe9739f744de8042aad75f8f9c66d4ebf90458eafa1d0dafb3013404029da548c68cc295755e8ebaf690db3b1655b580b5c3e8bcf3680273386914ccb2ba8736f1c'
+      const EXPECTED_USER_OP_SIGNATURE = '0x0a0e80ba705b1cae8f6414c3b912e4709e5bcb6cfbf3decb68c775fc82f7068903c0f397aca98fbd946d95c34ff92f858c5263eb6f5796089898e6a9e23c100e1c'
 
       test('should return a signed user operation without broadcasting', async () => {
         const TRANSACTION = { to: ACCOUNT.address, value: 1, data: '0x' }
@@ -792,6 +793,12 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
 
     describe('signed user operations', () => {
       const SIGNED_OP = { ...DUMMY_SPONSORED_OP, signature: '0xdeadbeef' }
+      const SIGNED_OP_WITHOUT_PAYMASTER = {
+        ...SIGNED_OP,
+        paymaster: null,
+        paymasterVerificationGasLimit: null,
+        paymasterPostOpGasLimit: null
+      }
 
       test('quoteSendTransaction should quote an already-signed user operation without broadcasting (sponsored)', async () => {
         const { fee } = await account.quoteSendTransaction(SIGNED_OP)
@@ -799,6 +806,13 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
         expect(fee).toBe(0n)
         expect(sendUserOperationMock).not.toHaveBeenCalled()
         expect(createUserOperationMock).not.toHaveBeenCalled()
+      })
+
+      test('quoteSendTransaction should quote a signed user operation without a paymaster from its gas fields (sponsored)', async () => {
+        const { fee } = await account.quoteSendTransaction(SIGNED_OP_WITHOUT_PAYMASTER)
+
+        expect(fee).toBe(1_800_000_000_000_000n)
+        expect(createPaymasterUserOperationMock).not.toHaveBeenCalled()
       })
 
       test('quoteSendTransaction should quote an already-signed user operation from its gas fields (token paymaster)', async () => {
@@ -817,6 +831,14 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
         expect(fee).toBe(0n)
         expect(sendUserOperationMock).toHaveBeenCalledWith(SIGNED_OP, actualAk.ENTRYPOINT_V8)
         expect(createUserOperationMock).not.toHaveBeenCalled()
+      })
+
+      test('sendTransaction should report the gas cost of a signed user operation without a paymaster (sponsored)', async () => {
+        const { hash, fee } = await account.sendTransaction(SIGNED_OP_WITHOUT_PAYMASTER)
+
+        expect(hash).toBe(DUMMY_USER_OP_HASH)
+        expect(fee).toBe(1_800_000_000_000_000n)
+        expect(sendUserOperationMock).toHaveBeenCalledWith(SIGNED_OP_WITHOUT_PAYMASTER, actualAk.ENTRYPOINT_V8)
       })
 
       test('sendTransaction should broadcast an already-signed user operation even when transactionMaxFee is set', async () => {
@@ -845,6 +867,73 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
       })
     })
 
+    describe.each([
+      ['no paymaster in sponsored mode', SPONSORED_CONFIG, null, 'The paymaster RPC returned no paymaster for the user operation.'],
+      ['no paymaster in paymaster token mode', PAYMASTER_TOKEN_CONFIG, null, 'The paymaster RPC returned no paymaster for the user operation.'],
+      ['another paymaster in paymaster token mode', PAYMASTER_TOKEN_CONFIG, '0x1111111111111111111111111111111111111111', 'paymasterAddress mismatch: configured 0x888888888888Ec68A58AB8094Cc1AD20Ba3D2402 but the paymaster RPC returned 0x1111111111111111111111111111111111111111.']
+    ])('when the paymaster RPC returns %s', (_, config, paymaster, message) => {
+      const TRANSACTION = { to: ACCOUNT.address, value: 1, data: '0x' }
+      const RECIPIENT = '0xa460AEbce0d3A4BecAd8ccf9D6D4861296c503Bd'
+
+      let ownerAccount
+      let signTypedDataSpy
+
+      beforeEach(() => {
+        createPaymasterUserOperationMock.mockResolvedValue({
+          userOperation: { ...DUMMY_SPONSORED_OP, paymaster }
+        })
+
+        const owner = new actualWalletEvm.WalletAccountEvm(SEED_PHRASE, "0'/0/0", { provider: EIP1193_PROVIDER })
+        signTypedDataSpy = jest.spyOn(owner, 'signTypedData')
+        ownerAccount = new WalletAccountEvm7702Gasless(owner, config)
+      })
+
+      afterEach(() => {
+        ownerAccount.dispose()
+      })
+
+      test('signTransaction should throw without signing the user operation', async () => {
+        const promise = ownerAccount.signTransaction(TRANSACTION)
+
+        await expect(promise).rejects.toBeInstanceOf(ConfigurationError)
+        await expect(promise).rejects.toThrow(message)
+
+        expect(signTypedDataSpy).not.toHaveBeenCalled()
+      })
+
+      test('sendTransaction should throw without signing or sending the user operation', async () => {
+        const promise = ownerAccount.sendTransaction(TRANSACTION)
+
+        await expect(promise).rejects.toBeInstanceOf(ConfigurationError)
+        await expect(promise).rejects.toThrow(message)
+
+        expect(signTypedDataSpy).not.toHaveBeenCalled()
+        expect(sendUserOperationMock).not.toHaveBeenCalled()
+      })
+
+      test('transfer should throw without signing or sending the user operation', async () => {
+        const promise = ownerAccount.transfer({ token: USDT_MAINNET_ADDRESS, recipient: RECIPIENT, amount: 100n })
+
+        await expect(promise).rejects.toBeInstanceOf(ConfigurationError)
+        await expect(promise).rejects.toThrow(message)
+
+        expect(signTypedDataSpy).not.toHaveBeenCalled()
+        expect(sendUserOperationMock).not.toHaveBeenCalled()
+      })
+
+      test('approve should throw without signing or sending the user operation', async () => {
+        getAllowanceMock.mockResolvedValue(0n)
+
+        const promise = ownerAccount.approve({ token: USDT_MAINNET_ADDRESS, spender: RECIPIENT, amount: 100n })
+
+        await expect(promise).rejects.toBeInstanceOf(ConfigurationError)
+        await expect(promise).rejects.toThrow(message)
+
+        expect(signTypedDataSpy).not.toHaveBeenCalled()
+        expect(sendUserOperationMock).not.toHaveBeenCalled()
+      })
+    })
+
     describe('quoteSendTransaction', () => {
       const DUMMY_TOKEN_COST = 500_000n
       const TX = { to: ACCOUNT.address, value: 1, data: '0x' }
@@ -868,6 +957,22 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
           userOperation: { ...DUMMY_SPONSORED_OP },
           tokenQuote: { tokenCost: DUMMY_TOKEN_COST }
         })
+      })
+
+      test('should throw in paymaster token mode when the paymaster RPC returns no paymaster', async () => {
+        createPaymasterUserOperationMock.mockResolvedValue({
+          userOperation: { ...DUMMY_SPONSORED_OP, paymaster: null },
+          tokenQuote: { tokenCost: DUMMY_TOKEN_COST }
+        })
+
+        const pmAccount = new WalletAccountEvm7702Gasless(SEED_PHRASE, "0'/0/0", PAYMASTER_TOKEN_CONFIG)
+
+        const promise = pmAccount.quoteSendTransaction({ to: ACCOUNT.address, value: 1, data: '0x' })
+
+        await expect(promise).rejects.toBeInstanceOf(ConfigurationError)
+        await expect(promise).rejects.toThrow('The paymaster RPC returned no paymaster for the user operation.')
+
+        pmAccount.dispose()
       })
 
       test('should quote an undeployed EOA with an unsigned authorization and sign nothing', async () => {
@@ -1085,7 +1190,7 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
     })
   
     describe('sendTransaction', () => {
-      const EXPECTED_USER_OP_SIGNATURE = '0xe9739f744de8042aad75f8f9c66d4ebf90458eafa1d0dafb3013404029da548c68cc295755e8ebaf690db3b1655b580b5c3e8bcf3680273386914ccb2ba8736f1c'
+      const EXPECTED_USER_OP_SIGNATURE = '0x0a0e80ba705b1cae8f6414c3b912e4709e5bcb6cfbf3decb68c775fc82f7068903c0f397aca98fbd946d95c34ff92f858c5263eb6f5796089898e6a9e23c100e1c'
   
       test('should successfully send a sponsored transaction', async () => {
         const TRANSACTION = { to: ACCOUNT.address, value: 1, data: '0x' }
@@ -1215,7 +1320,8 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
       test('should not send when the paymaster raises the token cost above the approved fee', async () => {
         const approvalError = new actualAk.AbstractionKitError(
           'PAYMASTER_ERROR',
-          'the token paymaster approval (600000) is below the token cost of the finished UserOperation (700000).'
+          'the token paymaster approval (600000) is below the token cost of the finished UserOperation (700000).',
+          { context: { approveAmount: '600000', tokenCost: '700000', quotedTokenCost: '500000' } }
         )
         createPaymasterUserOperationMock.mockRejectedValue(approvalError)
 
