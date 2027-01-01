@@ -76,7 +76,7 @@ import { ConfigurationError } from './errors.js'
 
 /**
  * @typedef {Object} BuildSponsoredUserOperationOverrides
- * @property {Eip7702AuthorizationOverride} [eip7702Auth] - EIP-7702 authorization tuple to include in the user operation. Pre-signed, or unsigned (no `nonce`, `yParity`, `r` or `s`) when the operation is only used to estimate gas or its fee is not checked yet, in which case abstractionkit fills in placeholders.
+ * @property {Eip7702AuthorizationOverride} [eip7702Auth] - EIP-7702 authorization tuple to include in the user operation. Pre-signed, or unsigned (no `nonce`, `yParity`, `r` or `s`), in which case abstractionkit fills in placeholders that must be replaced with the signed authorization before the operation is submitted.
  * @property {bigint} [nonce] - Explicit EntryPoint nonce for the user operation. When omitted, the account derives it from the on-chain nonce.
  */
 
