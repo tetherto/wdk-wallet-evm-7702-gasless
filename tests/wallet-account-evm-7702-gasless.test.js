@@ -1642,7 +1642,10 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
           transferMaxFee: 599_999n
         })
 
-        await expect(call(pmAccount)).rejects.toThrow(message)
+        const promise = call(pmAccount)
+
+        await expect(promise).rejects.toBeInstanceOf(Error)
+        await expect(promise).rejects.toThrow(message)
 
         expect(createUserOperationMock.mock.calls[0][3].eip7702Auth).toEqual({
           chainId: 1n,
