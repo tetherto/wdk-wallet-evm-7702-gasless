@@ -111,7 +111,7 @@ const PLACEHOLDER_AUTH = {
   s: '0x1075a1bec7f59848cca899ece93075199cd2aabceb0654b9ae00b881a30044cd'
 }
 
-const DUMMY_UNDELEGATED_OP = { ...DUMMY_SPONSORED_OP, eip7702Auth: PLACEHOLDER_AUTH }
+const DUMMY_UNDELEGATED_OP = { ...DUMMY_SPONSORED_OP, factory: '0x7702', eip7702Auth: PLACEHOLDER_AUTH }
 
 const EIP1193_PROVIDER = {
   request: jest.fn(async ({ method }) => {
@@ -711,7 +711,11 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
 
         const signedOp = await pmAccount.signTransaction({ to: ACCOUNT.address, value: 1, data: '0x' })
 
-        expect(signedOp).toEqual({ ...DUMMY_SPONSORED_OP, eip7702Auth: expectedAuth, signature: EXPECTED_USER_OP_SIGNATURE })
+        expect(signedOp).toEqual({
+          ...DUMMY_UNDELEGATED_OP,
+          eip7702Auth: expectedAuth,
+          signature: '0x64b2250e6a0ee8990875ab3301205da797491843670b0c3a68bcdb99ae1948e74a7fb3a768084c5a9671b1aa4cd750b423770673bc6351328f203fb057423ebf1b'
+        })
         expect(createUserOperationMock).toHaveBeenCalledTimes(1)
         expect(createUserOperationMock.mock.calls[0][3].eip7702Auth).toEqual({
           chainId: 1n,
