@@ -1700,6 +1700,10 @@ describe('@tetherto/wdk-wallet-evm-7702-gasless', () => {
 
         await sponsoredAccount.sendTransaction(TX)
 
+        expect(createUserOperationMock.mock.calls[0][3].eip7702Auth).toEqual({
+          chainId: 1n,
+          address: SPONSORED_CONFIG.delegationAddress
+        })
         expect(signAuthorization).toHaveBeenCalledTimes(1)
         expect(signAuthorization.mock.calls[0][0].address).toBe(SPONSORED_CONFIG.delegationAddress)
       })
