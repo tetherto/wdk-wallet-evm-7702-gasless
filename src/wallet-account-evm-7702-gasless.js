@@ -14,7 +14,7 @@
 
 'use strict'
 
-import { Contract, hexlify, keccak256, randomBytes, toUtf8Bytes } from 'ethers'
+import { Contract, hexlify, keccak256, randomBytes, toBeHex, toUtf8Bytes } from 'ethers'
 
 import { AssertionError, DisposalError, ValueError } from '@tetherto/wdk-wallet'
 
@@ -338,9 +338,8 @@ export default class WalletAccountEvm7702Gasless extends WalletAccountReadOnlyEv
    * user operation is cached against the serialized transaction so that a subsequent
    * sendTransaction / signTransaction / transfer call with the same tx can skip the
    * gas-estimation + paymaster round-trip, after a lightweight on-chain nonce check that
-   * re-quotes only if the nonce has moved. Cache entries expire after 2 minutes. A quote
-   * built with a placeholder authorization is never cached, as it can never be reused for
-   * a send.
+   * re-quotes only if the nonce has moved. Cache entries expire after 2 minutes. Quotes for
+   * an undelegated EOA are not cached, so a later send prices the operation again.
    *
    * An already-signed user operation (as returned by `signTransaction`) may also be passed; in that
    * case no gas-estimation or paymaster round-trip is performed. Its fee is 0 in sponsored mode if
@@ -382,8 +381,7 @@ export default class WalletAccountEvm7702Gasless extends WalletAccountReadOnlyEv
 
     this._sweepExpiredQuotes()
 
-    // An operation carrying a placeholder authorization is only good for the estimate:
-    // it can never be reused for a send, so it is not cached.
+    // Only quotes for an already delegated account are cached.
     if (eip7702Auth === null) {
       this._quoteCache.set(WalletAccountEvm7702Gasless._getTxKey(tx, mergedConfig), {
         fee,
@@ -569,11 +567,7 @@ export default class WalletAccountEvm7702Gasless extends WalletAccountReadOnlyEv
   }
 
   /** @private */
-  async _getAuthorization (config = this._config) {
-    if (await this._isDelegatedTo(config)) {
-      return null
-    }
-
+  async _getAuthorization () {
     // The owner account may be configured for another chain, so its own chain id and nonce are not used.
     const chainId = await this._getChainId()
     if (chainId === 0n) {
@@ -583,15 +577,15 @@ export default class WalletAccountEvm7702Gasless extends WalletAccountReadOnlyEv
     const nonce = await sendJsonRpcRequest(this._eip1193Provider, 'eth_getTransactionCount', [await this.getAddress(), 'pending'])
 
     const wdkAuth = await this._ownerAccount.signAuthorization({
-      address: config.delegationAddress,
+      address: this._config.delegationAddress,
       chainId,
       nonce: Number(nonce)
     })
 
     return {
-      chainId: BigInt(wdkAuth.chainId),
+      chainId: toBeHex(wdkAuth.chainId),
       address: wdkAuth.address,
-      nonce: BigInt(wdkAuth.nonce),
+      nonce: toBeHex(wdkAuth.nonce),
       yParity: Number(wdkAuth.signature.yParity) === 0 ? '0x0' : '0x1',
       r: wdkAuth.signature.r,
       s: wdkAuth.signature.s
@@ -600,12 +594,15 @@ export default class WalletAccountEvm7702Gasless extends WalletAccountReadOnlyEv
 
   /** @private */
   async _prepareForSend (tx, txs, config, { needFee = true } = {}) {
-    // Assert the provider is on the configured chain before `_getAuthorization`
-    // signs a 7702 authorization against a mismatched RPC.
+    // Assert the provider is on the configured chain before building anything
+    // against a mismatched RPC.
     await this._getChainId()
 
     const nonce = await this._resolveNonce(config)
-    const eip7702Auth = await this._getAuthorization(config)
+
+    // Left unsigned, since the bundler and paymaster receive it before the fee is checked.
+    // `_signPreparedUserOperation` replaces it with the signed one.
+    const eip7702Auth = await this._getQuoteAuthorization(config)
 
     if (nonce === undefined) {
       if (eip7702Auth === null) {
@@ -641,6 +638,10 @@ export default class WalletAccountEvm7702Gasless extends WalletAccountReadOnlyEv
   /** @private */
   async _signPreparedUserOperation (prepared) {
     const { sponsoredOp } = prepared
+
+    if (sponsoredOp.eip7702Auth) {
+      sponsoredOp.eip7702Auth = await this._getAuthorization()
+    }
 
     const chainId = await this._getChainId()
     const typedData = await this._getUserOperationTypedData(sponsoredOp, chainId)
