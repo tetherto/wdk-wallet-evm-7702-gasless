@@ -338,9 +338,8 @@ export default class WalletAccountEvm7702Gasless extends WalletAccountReadOnlyEv
    * user operation is cached against the serialized transaction so that a subsequent
    * sendTransaction / signTransaction / transfer call with the same tx can skip the
    * gas-estimation + paymaster round-trip, after a lightweight on-chain nonce check that
-   * re-quotes only if the nonce has moved. Cache entries expire after 2 minutes. A quote
-   * built with a placeholder authorization is never cached, as it can never be reused for
-   * a send.
+   * re-quotes only if the nonce has moved. Cache entries expire after 2 minutes. Quotes for
+   * an undelegated EOA are not cached, so a later send prices the operation again.
    *
    * An already-signed user operation (as returned by `signTransaction`) may also be passed; in that
    * case no gas-estimation or paymaster round-trip is performed. Its fee is 0 in sponsored mode if
@@ -382,8 +381,7 @@ export default class WalletAccountEvm7702Gasless extends WalletAccountReadOnlyEv
 
     this._sweepExpiredQuotes()
 
-    // An operation carrying a placeholder authorization is only good for the estimate:
-    // it can never be reused for a send, so it is not cached.
+    // Only quotes for an already delegated account are cached.
     if (eip7702Auth === null) {
       this._quoteCache.set(WalletAccountEvm7702Gasless._getTxKey(tx, mergedConfig), {
         fee,
